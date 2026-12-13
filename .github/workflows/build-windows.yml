@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -31,6 +31,19 @@ jobs:
           $file = Get-Item "dist/Rafiq.exe"
           if ($file.Length -lt 100000) { throw "Executable unexpectedly small" }
           Write-Host "Created $($file.Name), $($file.Length) bytes"
+      - name: Package stable download
+        shell: pwsh
+        run: |
+          Compress-Archive -Path "dist/Rafiq.exe" -DestinationPath "dist/Rafiq-Windows.zip" -Force
+      - name: Publish stable release asset
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.0
+          name: Rafiq Windows
+          body: "النسخة المستقرة من رفيق. يتم تحديث ملف التحميل نفسه مع كل إصدار مع الحفاظ على رابط ثابت."
+          files: dist/Rafiq-Windows.zip
+          overwrite_files: true
+          fail_on_unmatched_files: true
       - name: Upload executable
         uses: actions/upload-artifact@v4
         with:
