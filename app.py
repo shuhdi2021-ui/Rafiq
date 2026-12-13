@@ -98,13 +98,21 @@ class Rafiq(tk.Tk):
         win.title("إعداد كلمة سر رفيق" if first_run else "تسجيل الدخول إلى رفيق")
         win.configure(bg=C["bg"])
         win.resizable(False, False)
-        win.transient(self)
+        # Do not make the login dialog transient to a withdrawn root window.
+        # On some Windows configurations this can hide the dialog behind the owner.
         win.grab_set()
         width, height = 420, 360 if first_run else 270
         win.update_idletasks()
         x = (win.winfo_screenwidth() - width) // 2
         y = (win.winfo_screenheight() - height) // 2
         win.geometry(f"{width}x{height}+{x}+{y}")
+        try:
+            win.attributes("-topmost", True)
+            win.lift()
+            win.focus_force()
+            win.after(900, lambda: win.attributes("-topmost", False))
+        except tk.TclError:
+            pass
         tk.Label(win, text="رفيق", bg=C["bg"], fg=C["green"],
                  font=("Tahoma", 25, "bold")).pack(pady=(22, 3))
         tk.Label(win, text=("أنشئ كلمة سر لحماية بياناتك" if first_run
@@ -164,6 +172,11 @@ class Rafiq(tk.Tk):
         win.protocol("WM_DELETE_WINDOW", cancel)
         win.bind("<Return>", submit)
         entries[0].focus_set()
+        try:
+            win.lift()
+            win.focus_force()
+        except tk.TclError:
+            pass
         self.wait_window(win)
         return result["ok"]
 
@@ -783,4 +796,25 @@ class Rafiq(tk.Tk):
 
 
 if __name__ == "__main__":
-    Rafiq().mainloop()
+    try:
+        Rafiq().mainloop()
+    except Exception as exc:
+        import traceback
+        error_path = os.path.join(DATA_DIR, "startup-error.txt")
+        try:
+            os.makedirs(DATA_DIR, exist_ok=True)
+            with open(error_path, "w", encoding="utf-8") as log:
+                traceback.print_exc(file=log)
+        except Exception:
+            pass
+        try:
+            import ctypes
+            ctypes.windll.user32.MessageBoxW(
+                0,
+                "تعذر تشغيل رفيق. تم حفظ تفاصيل المشكلة في الملف:\\n"
+                + error_path + "\\n\\n" + str(exc),
+                "رفيق - خطأ في بدء التشغيل",
+                0x10
+            )
+        except Exception:
+            pass
