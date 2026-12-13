@@ -7,6 +7,7 @@ import os
 import secrets
 import shutil
 import sqlite3
+import tempfile
 import tkinter as tk
 from datetime import date, datetime
 from tkinter import filedialog, messagebox, ttk
@@ -339,11 +340,9 @@ class Rafiq(tk.Tk):
         quick.pack_propagate(False)
         tk.Label(quick, text="اختصارات سريعة", bg=C["card"], fg=C["text"],
                  font=("Tahoma", 12, "bold")).pack(anchor="e", padx=16, pady=(17, 14))
-        ttk.Button(quick, text="＋ إضافة مهمة", style="Accent.TButton",
-                   command=self.task_dialog).pack(fill="x", padx=14, pady=5)
         ttk.Button(quick, text="＋ كتابة ملاحظة", style="Soft.TButton",
                    command=lambda: (self.show_page("notes"), self.new_note())).pack(fill="x", padx=14, pady=5)
-        ttk.Button(quick, text="نسخة احتياطية", command=self.backup).pack(fill="x", padx=14, pady=5)
+        ttk.Button(quick, text="فتح المهام", command=lambda: self.show_page("tasks")).pack(fill="x", padx=14, pady=5)
         tk.Label(quick, text="كل إنجاز صغير بقرّبك من هدفك.", bg=C["softgold"], fg="#8B6C2C",
                  wraplength=190,
                  justify="right", font=("Tahoma", 9), padx=10, pady=12).pack(fill="x", padx=13, pady=(22, 10))
@@ -360,6 +359,7 @@ class Rafiq(tk.Tk):
         ttk.Button(toolbar, text="تعديل", command=self.edit_task).pack(side="right", padx=3)
         ttk.Button(toolbar, text="إنجاز / إعادة فتح", command=self.toggle_task).pack(side="right", padx=3)
         ttk.Button(toolbar, text="حذف", command=self.delete_task).pack(side="right", padx=3)
+        ttk.Button(toolbar, text="تصدير Excel / CSV", command=self.export).pack(side="right", padx=3)
         self.task_query = tk.StringVar()
         search = ttk.Entry(toolbar, textvariable=self.task_query, width=22, justify="right")
         search.pack(side="left", padx=4)
@@ -742,32 +742,106 @@ class Rafiq(tk.Tk):
             title="حفظ نسخة احتياطية", defaultextension=".db",
             initialfile=f"Rafiq-backup-{date.today().isoformat()}.db",
             filetypes=(("قاعدة بيانات SQLite", "*.db"),))
-        if target:
+        if not target:
+            return
+        if os.path.normcase(os.path.abspath(target)) == os.path.normcase(os.path.abspath(DB_FILE)):
+            messagebox.showwarning("النسخ الاحتياطي", "اختَر مكاناً آخر خارج ملف قاعدة البيانات الحالي.")
+            return
+        backup_db = None
+        try:
             self.db.commit()
-            shutil.copy2(DB_FILE, target)
-            messagebox.showinfo("رفيق", "تم إنشاء النسخة الاحتياطية بنجاح.")
+            backup_db = sqlite3.connect(target)
+            self.db.backup(backup_db)
+            check = backup_db.execute("PRAGMA integrity_check").fetchone()[0]
+            if check != "ok":
+                raise sqlite3.DatabaseError(f"فشل فحص النسخة الاحتياطية: {check}")
+            backup_db.close()
+            backup_db = None
+            messagebox.showinfo("رفيق", "تم إنشاء نسخة احتياطية سليمة بنجاح.")
+        except Exception as exc:
+            if backup_db is not None:
+                backup_db.close()
+            messagebox.showerror("تعذر إنشاء النسخة", f"لم يتم إنشاء نسخة سليمة.\\n{exc}")
 
     def restore(self):
-        source = filedialog.askopenfilename(title="اختيار نسخة احتياطية",
-                                            filetypes=(("قاعدة بيانات SQLite", "*.db"),))
+        source = filedialog.askopenfilename(
+            title="اختيار نسخة احتياطية",
+            filetypes=(("قاعدة بيانات SQLite", "*.db"),))
         if not source:
             return
-        if not messagebox.askyesno("تأكيد الاستعادة",
-                                   "سيتم استبدال البيانات الحالية بمحتويات النسخة المختارة. هل تريد المتابعة؟"):
+        if os.path.normcase(os.path.abspath(source)) == os.path.normcase(os.path.abspath(DB_FILE)):
+            messagebox.showwarning("استعادة النسخة", "الملف المختار هو قاعدة البيانات الحالية، اختَر نسخة احتياطية أخرى.")
             return
+        if not messagebox.askyesno(
+            "تأكيد الاستعادة",
+            "سيتم استبدال بيانات رفيق الحالية بالنسخة المختارة. سننشئ نسخة أمان من البيانات الحالية أولاً. هل تريد المتابعة؟",
+            parent=self
+        ):
+            return
+
+        safety_path = None
+        source_db = None
+        safety_db = None
         try:
-            test = sqlite3.connect(source)
-            test.execute("SELECT id FROM tasks LIMIT 1")
-            test.execute("SELECT id FROM notes LIMIT 1")
-            test.close()
-            self.db.close()
-            shutil.copy2(source, DB_FILE)
-            self.db = database()
+            source_db = sqlite3.connect(source)
+            integrity = source_db.execute("PRAGMA integrity_check").fetchone()[0]
+            if integrity != "ok":
+                raise sqlite3.DatabaseError(f"النسخة تالفة أو غير مكتملة: {integrity}")
+            tables = {
+                row[0] for row in source_db.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'"
+                )
+            }
+            required = {"tasks", "notes", "app_security"}
+            if not required.issubset(tables):
+                raise sqlite3.DatabaseError("النسخة لا تحتوي على جميع جداول رفيق المطلوبة.")
+            security_row = source_db.execute(
+                "SELECT salt,password_hash,iterations FROM app_security WHERE id=1"
+            ).fetchone()
+            if not security_row or not security_row[0] or not security_row[1] or security_row[2] < 100000:
+                raise sqlite3.DatabaseError("بيانات حماية كلمة السر في النسخة غير صالحة.")
+
+            self.db.commit()
+            fd, safety_path = tempfile.mkstemp(prefix="rafiq-before-restore-", suffix=".db", dir=DATA_DIR)
+            os.close(fd)
+            safety_db = sqlite3.connect(safety_path)
+            self.db.backup(safety_db)
+            safety_db.close()
+            safety_db = None
+
+            source_db.backup(self.db)
+            self.db.commit()
             self.refresh_all()
-            messagebox.showinfo("رفيق", "تمت استعادة النسخة الاحتياطية.")
+            messagebox.showinfo("رفيق", "تمت استعادة النسخة وفحص سلامة قاعدة البيانات بنجاح.")
         except Exception as exc:
-            self.db = database()
-            messagebox.showerror("تعذر الاستعادة", f"لم نتمكن من استعادة النسخة.\n{exc}")
+            try:
+                if safety_db is not None:
+                    safety_db.close()
+                if safety_path and os.path.exists(safety_path):
+                    if self.db:
+                        rollback_db = sqlite3.connect(safety_path)
+                        rollback_db.backup(self.db)
+                        self.db.commit()
+                        rollback_db.close()
+                        self.refresh_all()
+            except Exception as rollback_exc:
+                messagebox.showerror(
+                    "تنبيه مهم",
+                    "تعذرت الاستعادة وفشلت محاولة الرجوع لنسخة الأمان. لا تحذف أي ملف من مجلد بيانات رفيق.\\n"
+                    + str(rollback_exc),
+                    parent=self
+                )
+            messagebox.showerror("تعذر الاستعادة", f"لم يتم اعتماد النسخة المختارة.\\n{exc}", parent=self)
+        finally:
+            if source_db is not None:
+                source_db.close()
+            if safety_db is not None:
+                safety_db.close()
+            if safety_path and os.path.exists(safety_path):
+                try:
+                    os.remove(safety_path)
+                except OSError:
+                    pass
 
     def export(self):
         target = filedialog.asksaveasfilename(
