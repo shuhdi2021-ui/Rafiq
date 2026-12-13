@@ -81,6 +81,7 @@ class Rafiq(tk.Tk):
         self.task_filter = tk.StringVar(value="الكل")
         self.task_query = tk.StringVar()
         self._autosave_job = None
+        self._note_dirty = False
         self.style()
         self.build_shell()
         self.show_page("home")
@@ -274,6 +275,8 @@ class Rafiq(tk.Tk):
         return row
 
     def show_page(self, key):
+        if self.page == "notes":
+            self._autosave_note()
         self.page = key
         for child in self.content.winfo_children():
             child.destroy()
@@ -412,6 +415,10 @@ class Rafiq(tk.Tk):
                                  padx=12, pady=12, relief="flat", undo=True,
                                  bg="#FCFDFC", fg=C["text"], insertbackground=C["green"])
         self.note_body.pack(fill="both", expand=True, padx=15, pady=(0, 10))
+        self.note_title.bind("<KeyRelease>", self._schedule_note_autosave)
+        self.note_title.bind("<FocusOut>", self._schedule_note_autosave)
+        self.note_body.bind("<KeyRelease>", self._schedule_note_autosave)
+        self.note_body.bind("<FocusOut>", self._schedule_note_autosave)
         buttons = tk.Frame(editor, bg=C["card"])
         buttons.pack(fill="x", padx=15, pady=(0, 13))
         ttk.Button(buttons, text="حفظ الملاحظة", style="Accent.TButton",
@@ -666,6 +673,12 @@ class Rafiq(tk.Tk):
         self.refresh_stats()
 
     def load_note(self, _event=None):
+        if self._note_dirty:
+            self._autosave_note()
+        if self._autosave_job:
+            self.after_cancel(self._autosave_job)
+            self._autosave_job = None
+        self._note_dirty = False
         selected = self.note_list.curselection()
         if not selected:
             return
@@ -679,15 +692,64 @@ class Rafiq(tk.Tk):
     def new_note(self):
         if not hasattr(self, "note_title") or not self.note_title.winfo_exists():
             self.show_page("notes")
+        elif self._note_dirty:
+            self._autosave_note()
+        if self._autosave_job:
+            self.after_cancel(self._autosave_job)
+            self._autosave_job = None
+        self._note_dirty = False
         self.selected_note = None
         self.note_list.selection_clear(0, "end")
         self.note_title.delete(0, "end")
         self.note_body.delete("1.0", "end")
         self.note_title.focus_set()
 
+    def _schedule_note_autosave(self, _event=None):
+        if not hasattr(self, "note_title") or not self.note_title.winfo_exists():
+            return
+        self._note_dirty = True
+        if self._autosave_job:
+            self.after_cancel(self._autosave_job)
+        self._autosave_job = self.after(900, self._autosave_note)
+
+    def _autosave_note(self):
+        if self._autosave_job:
+            try:
+                self.after_cancel(self._autosave_job)
+            except tk.TclError:
+                pass
+            self._autosave_job = None
+        if not self._note_dirty:
+            return
+        if not hasattr(self, "note_title") or not self.note_title.winfo_exists():
+            return
+        title = self.note_title.get().strip()
+        body = self.note_body.get("1.0", "end-1c")
+        if not title and not body.strip():
+            self._note_dirty = False
+            return
+        title = title or "ملاحظة بدون عنوان"
+        now = datetime.now().isoformat(timespec="seconds")
+        if self.selected_note:
+            self.db.execute(
+                "UPDATE notes SET title=?,body=?,updated=? WHERE id=?",
+                (title, body, now, self.selected_note))
+        else:
+            cur = self.db.execute(
+                "INSERT INTO notes(title,body,updated) VALUES(?,?,?)",
+                (title, body, now))
+            self.selected_note = cur.lastrowid
+        self.db.commit()
+        self._note_dirty = False
+        self.refresh_stats()
+        self.set_status("تم حفظ الملاحظة تلقائياً")
+
     def save_note(self):
         if not hasattr(self, "note_title") or not self.note_title.winfo_exists():
             return
+        if self._autosave_job:
+            self.after_cancel(self._autosave_job)
+            self._autosave_job = None
         title = self.note_title.get().strip()
         body = self.note_body.get("1.0", "end-1c")
         if not title:
@@ -703,6 +765,7 @@ class Rafiq(tk.Tk):
                                   (title, body, now))
             self.selected_note = cur.lastrowid
         self.db.commit()
+        self._note_dirty = False
         self.refresh_notes()
         for i, note in enumerate(self.notes):
             if note["id"] == self.selected_note:
@@ -863,6 +926,8 @@ class Rafiq(tk.Tk):
 
     def close(self):
         try:
+            if self.page == "notes":
+                self._autosave_note()
             self.db.commit()
             self.db.close()
         finally:
