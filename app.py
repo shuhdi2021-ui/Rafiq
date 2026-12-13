@@ -14,6 +14,19 @@ from tkinter import filedialog, messagebox, ttk
 APP = "رفيق"
 DATA_DIR = os.path.join(os.getenv("APPDATA", os.path.expanduser("~")), "Rafiq")
 DB_FILE = os.path.join(DATA_DIR, "rafiq.db")
+PASSWORD_ITERATIONS = 310000
+
+def make_password_hash(password, salt=None, iterations=PASSWORD_ITERATIONS):
+    salt = salt or secrets.token_bytes(16)
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, iterations)
+    return salt, digest, iterations
+
+
+def verify_password(password, salt, expected_hash, iterations):
+    candidate = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, iterations)
+    return hmac.compare_digest(candidate, expected_hash)
+
+
 C = {
     "nav": "#092F2B", "nav2": "#10443D", "green": "#087F68",
     "green2": "#0B6B59", "gold": "#D9B66D", "bg": "#F3F6F5",
@@ -127,18 +140,14 @@ class Rafiq(tk.Tk):
                     error.configure(text="كلمتا السر غير متطابقتين.")
                     entries[1].focus_set()
                     return
-                salt = secrets.token_bytes(16)
-                iterations = 310000
-                digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"),
-                                             salt, iterations)
+                salt, digest, iterations = make_password_hash(password)
                 self.db.execute(
                     "INSERT INTO app_security(id,salt,password_hash,iterations) VALUES(1,?,?,?)",
                     (salt, digest, iterations))
                 self.db.commit()
             else:
-                digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"),
-                                             row["salt"], row["iterations"])
-                if not hmac.compare_digest(digest, row["password_hash"]):
+                if not verify_password(password, row["salt"],
+                                       row["password_hash"], row["iterations"]):
                     error.configure(text="كلمة السر غير صحيحة. حاول مرة تانية.")
                     entries[0].delete(0, "end")
                     entries[0].focus_set()
@@ -439,8 +448,19 @@ class Rafiq(tk.Tk):
             entry = ttk.Entry(box, show="•", justify="right", width=34)
             entry.pack(anchor="e", padx=22, pady=(0, 5))
             fields[key] = entry
-        ttk.Button(box, text="حفظ كلمة السر الجديدة", style="Accent.TButton",
-                   command=lambda: self.change_password(fields)).pack(anchor="e", padx=22, pady=20)
+        actions = tk.Frame(box, bg=C["card"])
+        actions.pack(fill="x", padx=22, pady=20)
+        ttk.Button(actions, text="حفظ كلمة السر الجديدة", style="Accent.TButton",
+                   command=lambda: self.change_password(fields)).pack(side="right")
+        ttk.Button(actions, text="قفل رفيق الآن", style="Soft.TButton",
+                   command=self.lock_app).pack(side="left")
+
+    def lock_app(self):
+        self.withdraw()
+        if self.authenticate():
+            self.deiconify()
+        else:
+            self.close()
 
     def change_password(self, fields):
         current = fields["current"].get()
@@ -464,9 +484,7 @@ class Rafiq(tk.Tk):
             messagebox.showwarning("التأكيد", "كلمتا السر الجديدتان غير متطابقتين.")
             fields["confirm"].focus_set()
             return
-        salt = secrets.token_bytes(16)
-        iterations = 310000
-        digest = hashlib.pbkdf2_hmac("sha256", new.encode("utf-8"), salt, iterations)
+        salt, digest, iterations = make_password_hash(new)
         self.db.execute("UPDATE app_security SET salt=?,password_hash=?,iterations=? WHERE id=1",
                         (salt, digest, iterations))
         self.db.commit()
