@@ -1,7 +1,10 @@
 # -*- coding: utf-8 -*-
 """رفيق - منظم شخصي عربي بواجهة مكتبية حديثة وتخزين محلي."""
 import csv
+import hashlib
+import hmac
 import os
+import secrets
 import shutil
 import sqlite3
 import tkinter as tk
@@ -35,6 +38,10 @@ def database(path=DB_FILE):
             id INTEGER PRIMARY KEY, title TEXT NOT NULL, body TEXT DEFAULT '',
             updated TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS app_security(
+            id INTEGER PRIMARY KEY CHECK(id=1), salt BLOB NOT NULL,
+            password_hash BLOB NOT NULL, iterations INTEGER NOT NULL
+        );
     """)
     db.commit()
     return db
@@ -44,6 +51,12 @@ class Rafiq(tk.Tk):
     def __init__(self):
         super().__init__()
         self.db = database()
+        self.withdraw()
+        if not self.authenticate():
+            self.db.close()
+            self.destroy()
+            return
+        self.deiconify()
         self.title("رفيق | مساحتك لتنظيم يومك")
         self.geometry("1180x760")
         self.minsize(850, 600)
@@ -62,6 +75,88 @@ class Rafiq(tk.Tk):
         self.bind("<Control-n>", lambda _e: self.quick_new())
         self.bind("<Control-s>", lambda _e: self.save_note() if self.page == "notes" else None)
         self.bind("<Control-f>", lambda _e: self.focus_search())
+
+    def authenticate(self):
+        row = self.db.execute(
+            "SELECT salt,password_hash,iterations FROM app_security WHERE id=1"
+        ).fetchone()
+        first_run = row is None
+        win = tk.Toplevel(self)
+        win.title("إعداد كلمة سر رفيق" if first_run else "تسجيل الدخول إلى رفيق")
+        win.configure(bg=C["bg"])
+        win.resizable(False, False)
+        win.transient(self)
+        win.grab_set()
+        width, height = 420, 360 if first_run else 270
+        win.update_idletasks()
+        x = (win.winfo_screenwidth() - width) // 2
+        y = (win.winfo_screenheight() - height) // 2
+        win.geometry(f"{width}x{height}+{x}+{y}")
+        tk.Label(win, text="رفيق", bg=C["bg"], fg=C["green"],
+                 font=("Tahoma", 25, "bold")).pack(pady=(22, 3))
+        tk.Label(win, text=("أنشئ كلمة سر لحماية بياناتك" if first_run
+                            else "أدخل كلمة السر للمتابعة"),
+                 bg=C["bg"], fg=C["muted"], font=("Tahoma", 10)).pack(pady=(0, 15))
+        entries = []
+        for label in (("كلمة السر الجديدة", "تأكيد كلمة السر") if first_run
+                      else ("كلمة السر",)):
+            tk.Label(win, text=label, bg=C["bg"], fg=C["text"],
+                     font=("Tahoma", 9, "bold")).pack(anchor="e", padx=42, pady=(7, 3))
+            entry = tk.Entry(win, show="•", justify="right", font=("Tahoma", 12),
+                             relief="flat", bd=0, highlightthickness=1,
+                             highlightbackground=C["line"], highlightcolor=C["green"])
+            entry.pack(fill="x", padx=42, ipady=9)
+            entries.append(entry)
+        error = tk.Label(win, text="", bg=C["bg"], fg=C["red"],
+                         font=("Tahoma", 9), wraplength=330)
+        error.pack(pady=(8, 0))
+        result = {"ok": False}
+
+        def cancel():
+            win.grab_release()
+            win.destroy()
+
+        def submit(_event=None):
+            password = entries[0].get()
+            if first_run:
+                confirmation = entries[1].get()
+                if len(password) < 8:
+                    error.configure(text="كلمة السر لازم تكون 8 أحرف على الأقل.")
+                    return
+                if password != confirmation:
+                    error.configure(text="كلمتا السر غير متطابقتين.")
+                    entries[1].focus_set()
+                    return
+                salt = secrets.token_bytes(16)
+                iterations = 310000
+                digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"),
+                                             salt, iterations)
+                self.db.execute(
+                    "INSERT INTO app_security(id,salt,password_hash,iterations) VALUES(1,?,?,?)",
+                    (salt, digest, iterations))
+                self.db.commit()
+            else:
+                digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"),
+                                             row["salt"], row["iterations"])
+                if not hmac.compare_digest(digest, row["password_hash"]):
+                    error.configure(text="كلمة السر غير صحيحة. حاول مرة تانية.")
+                    entries[0].delete(0, "end")
+                    entries[0].focus_set()
+                    return
+            result["ok"] = True
+            win.grab_release()
+            win.destroy()
+
+        tk.Button(win, text=("إنشاء كلمة السر والدخول" if first_run else "دخول"),
+                  command=submit, bg=C["green"], fg="white",
+                  activebackground=C["green2"], activeforeground="white",
+                  relief="flat", bd=0, cursor="hand2",
+                  font=("Tahoma", 10, "bold"), padx=20, pady=10).pack(pady=(12, 18))
+        win.protocol("WM_DELETE_WINDOW", cancel)
+        win.bind("<Return>", submit)
+        entries[0].focus_set()
+        self.wait_window(win)
+        return result["ok"]
 
     def style(self):
         s = ttk.Style(self)
@@ -112,6 +207,7 @@ class Rafiq(tk.Tk):
             ("tasks", "المهام", "✓"),
             ("notes", "الملاحظات", "▤"),
             ("backup", "النسخ الاحتياطي", "◈"),
+            ("security", "الأمان وكلمة السر", "♙"),
             ("about", "حول رفيق", "ⓘ"),
         ):
             b = tk.Button(self.sidebar, text=f"{glyph}   {label}", anchor="e",
@@ -160,7 +256,7 @@ class Rafiq(tk.Tk):
             child.destroy()
         titles = {"home": "نظرة عامة", "tasks": "إدارة المهام",
                   "notes": "دفتر الملاحظات", "backup": "النسخ الاحتياطي",
-                  "about": "عن رفيق"}
+                  "security": "الأمان وكلمة السر", "about": "عن رفيق"}
         self.top_title.configure(text=titles.get(key, "رفيق"))
         for name, button in self.nav_buttons.items():
             button.configure(bg=C["nav2"] if name == key else C["nav"],
@@ -173,6 +269,8 @@ class Rafiq(tk.Tk):
             self.build_notes()
         elif key == "backup":
             self.build_backup()
+        elif key == "security":
+            self.build_security()
         else:
             self.build_about()
 
@@ -321,6 +419,60 @@ class Rafiq(tk.Tk):
                  font=("Tahoma", 9)).pack(anchor="e", padx=30, pady=(20, 4))
         tk.Label(p, text=DB_FILE, bg=C["bg"], fg=C["text"],
                  font=("Consolas", 9)).pack(anchor="e", padx=30)
+
+    def build_security(self):
+        p = self.content
+        self.page_heading(p, "حماية رفيق", "كلمة السر مطلوبة عند كل تشغيل، ويمكنك تغييرها متى احتجت.")
+        box = tk.Frame(p, bg=C["card"], highlightbackground=C["line"], highlightthickness=1)
+        box.pack(fill="x", padx=26, pady=5)
+        tk.Label(box, text="تغيير كلمة السر", bg=C["card"], fg=C["text"],
+                 font=("Tahoma", 14, "bold")).pack(anchor="e", padx=22, pady=(22, 7))
+        tk.Label(box, text="أدخل كلمة السر الحالية ثم اختر كلمة سر جديدة لا تقل عن 8 أحرف.",
+                 bg=C["card"], fg=C["muted"], font=("Tahoma", 9),
+                 wraplength=650, justify="right").pack(anchor="e", padx=22, pady=(0, 18))
+        fields = {}
+        for label, key in (("كلمة السر الحالية", "current"),
+                           ("كلمة السر الجديدة", "new"),
+                           ("تأكيد كلمة السر الجديدة", "confirm")):
+            tk.Label(box, text=label, bg=C["card"], fg=C["muted"],
+                     font=("Tahoma", 9)).pack(anchor="e", padx=22, pady=(7, 4))
+            entry = ttk.Entry(box, show="•", justify="right", width=34)
+            entry.pack(anchor="e", padx=22, pady=(0, 5))
+            fields[key] = entry
+        ttk.Button(box, text="حفظ كلمة السر الجديدة", style="Accent.TButton",
+                   command=lambda: self.change_password(fields)).pack(anchor="e", padx=22, pady=20)
+
+    def change_password(self, fields):
+        current = fields["current"].get()
+        new = fields["new"].get()
+        confirm = fields["confirm"].get()
+        row = self.db.execute("SELECT salt,password_hash,iterations FROM app_security WHERE id=1").fetchone()
+        if not row:
+            messagebox.showerror("الأمان", "إعداد كلمة السر غير مكتمل.")
+            return
+        candidate = hashlib.pbkdf2_hmac("sha256", current.encode("utf-8"),
+                                        row["salt"], row["iterations"])
+        if not hmac.compare_digest(candidate, row["password_hash"]):
+            messagebox.showerror("كلمة السر", "كلمة السر الحالية غير صحيحة.")
+            fields["current"].focus_set()
+            return
+        if len(new) < 8:
+            messagebox.showwarning("كلمة السر", "استخدم 8 أحرف على الأقل.")
+            fields["new"].focus_set()
+            return
+        if new != confirm:
+            messagebox.showwarning("التأكيد", "كلمتا السر الجديدتان غير متطابقتين.")
+            fields["confirm"].focus_set()
+            return
+        salt = secrets.token_bytes(16)
+        iterations = 310000
+        digest = hashlib.pbkdf2_hmac("sha256", new.encode("utf-8"), salt, iterations)
+        self.db.execute("UPDATE app_security SET salt=?,password_hash=?,iterations=? WHERE id=1",
+                        (salt, digest, iterations))
+        self.db.commit()
+        for field in fields.values():
+            field.delete(0, "end")
+        messagebox.showinfo("الأمان", "تم تغيير كلمة السر بنجاح.")
 
     def build_about(self):
         p = self.content
