@@ -250,7 +250,7 @@ class Rafiq(tk.Tk):
                  fg=C["gold"], font=("Tahoma", 9, "bold")).pack(anchor="e", padx=18, pady=(0, 22))
         self.content = tk.Frame(shell, bg=C["bg"])
         self.content.pack(side="right", fill="both", expand=True)
-        self.status = tk.Label(self, text="جاهز • كل التغييرات محفوظة محلياً",
+        self.status = tk.Label(self, text="جاهز • بياناتك محفوظة على هذا الجهاز",
                                bg="#EAF0ED", fg=C["muted"], anchor="e",
                                font=("Tahoma", 8), padx=16, pady=6)
         self.status.pack(side="bottom", fill="x")
@@ -336,7 +336,12 @@ class Rafiq(tk.Tk):
                                   ("title", "المهمة", 320)):
             self.home_tree.heading(col, text=label)
             self.home_tree.column(col, width=width, anchor="center")
-        self.home_tree.pack(fill="both", expand=True, padx=12, pady=(0, 12))
+        home_table = tk.Frame(recent, bg=C["card"])
+        home_table.pack(fill="both", expand=True, padx=12, pady=(0, 12))
+        self.home_tree.pack(in_=home_table, side="right", fill="both", expand=True)
+        home_vscroll = ttk.Scrollbar(home_table, orient="vertical", command=self.home_tree.yview)
+        home_vscroll.pack(side="left", fill="y")
+        self.home_tree.configure(yscrollcommand=home_vscroll.set)
         quick = tk.Frame(lower, bg=C["card"], width=245,
                          highlightbackground=C["line"], highlightthickness=1)
         quick.pack(side="left", fill="y", padx=(8, 5))
@@ -379,7 +384,14 @@ class Rafiq(tk.Tk):
                                   ("due", "الموعد", 135), ("title", "عنوان المهمة", 450)):
             self.task_tree.heading(col, text=title)
             self.task_tree.column(col, width=width, anchor="center")
-        self.task_tree.pack(fill="both", expand=True, padx=14, pady=(0, 14))
+        task_table = tk.Frame(panel, bg=C["card"])
+        task_table.pack(fill="both", expand=True, padx=14, pady=(0, 14))
+        self.task_tree.pack(in_=task_table, side="right", fill="both", expand=True)
+        task_vscroll = ttk.Scrollbar(task_table, orient="vertical", command=self.task_tree.yview)
+        task_vscroll.pack(side="left", fill="y")
+        task_hscroll = ttk.Scrollbar(panel, orient="horizontal", command=self.task_tree.xview)
+        task_hscroll.pack(fill="x", padx=14, pady=(0, 8))
+        self.task_tree.configure(yscrollcommand=task_vscroll.set, xscrollcommand=task_hscroll.set)
         self.task_tree.bind("<Double-1>", lambda _e: self.edit_task())
         self.refresh_tasks()
 
