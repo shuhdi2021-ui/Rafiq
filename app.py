@@ -224,8 +224,8 @@ class Rafiq(tk.Tk):
         ttk.Button(quick, text="＋ كتابة ملاحظة", style="Soft.TButton",
                    command=lambda: (self.show_page("notes"), self.new_note())).pack(fill="x", padx=14, pady=5)
         ttk.Button(quick, text="نسخة احتياطية", command=self.backup).pack(fill="x", padx=14, pady=5)
-        tk.Label(quick, text="تذكير بسيط", bg=C["softgold"], fg="#8B6C2C",
-                 text="كل إنجاز صغير بقرّبك من هدفك.", wraplength=190,
+        tk.Label(quick, text="كل إنجاز صغير بقرّبك من هدفك.", bg=C["softgold"], fg="#8B6C2C",
+                 wraplength=190,
                  justify="right", font=("Tahoma", 9), padx=10, pady=12).pack(fill="x", padx=13, pady=(22, 10))
 
     def build_tasks(self):
